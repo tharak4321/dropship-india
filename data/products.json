@@ -1,0 +1,5 @@
+[
+  {"id":"p001","title":"Wireless Earbuds","collection":"Electronics","price":1499,"description":"Bluetooth earbuds with mic","images":[],"tags":["audio"]},
+  {"id":"p002","title":"Yoga Mat Eco","collection":"Fitness","price":799,"description":"Eco-friendly yoga mat","images":[],"tags":["fitness"]},
+  {"id":"p003","title":"Minimalist Watch","collection":"Accessories","price":1199,"description":"Elegant watch","images":[],"tags":["fashion"]}
+]

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>DropSwift India — Checkout with Razorpay</title>
+<style>
+  :root{--accent:#007b5e;--muted:#666;--card:#fff;--bg:#f6f8fa;--radius:12px}
+  body{margin:0;font-family:Inter,system-ui,Roboto,Arial;background:var(--bg);color:#111}
+  header{background:linear-gradient(90deg,#004d40,#007b5e);color:#fff;padding:14px;display:flex;align-items:center;gap:12px}
+  .container{max-width:1100px;margin:22px auto;padding:0 16px}
+  .grid{display:grid;grid-template-columns:1fr 360px;gap:18px}
+  .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.06)}
+  .product{display:flex;gap:12px;align-items:center}
+  img.prod{width:96px;height:96px;object-fit:cover;border-radius:8px}
+  .price{color:var(--accent);font-weight:700}
+  button.btn{background:var(--accent);color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+  footer{padding:20px;text-align:center;color:var(--muted);margin-top:18px}
+  @media (max-width:900px){ .grid{grid-template-columns:1fr} .side{order:-1} }
+</style>
+</head>
+<body>
+<header>
+  <div style="font-weight:700">🇮🇳 DropSwift India</div>
+  <div style="flex:1"></div>
+  <div id="cartCount">Cart: 0</div>
+</header>
+
+<main class="container">
+  <div class="grid">
+    <section>
+      <div class="card">
+        <h2>Products</h2>
+        <div id="productList"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h3>Import products (CSV)</h3>
+        <input id="csvFile" type="file" accept=".csv" />
+        <div class="small">CSV columns: title,collection,price,description,image,tags,variants</div>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <h3>Your Cart</h3>
+      <div id="cartItems"></div>
+      <div style="margin-top:8px">
+        <div>Subtotal: <span id="subTotal">₹0.00</span></div>
+        <div style="margin-top:6px">
+          <label>Shipping</label>
+          <select id="shippingSelect">
+            <option value="standard" data-fee="0">Standard (Free)</option>
+            <option value="express" data-fee="99">Express (₹99)</option>
+            <option value="cod" data-fee="49">COD (₹49)</option>
+          </select>
+        </div>
+        <div style="margin-top:8px">
+          <label>Payment method</label>
+          <select id="paymentSelect">
+            <option value="razorpay">Razorpay</option>
+            <option value="cod">Cash on Delivery</option>
+          </select>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button id="checkoutBtn" class="btn">Checkout</button>
+          <button id="clearBtn" style="padding:8px;border-radius:8px;border:0;background:#eee;cursor:pointer">Clear</button>
+        </div>
+        <div style="margin-top:10px" class="small">Tip: Use Razorpay Test keys while testing.</div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<!-- checkout modal -->
+<div id="checkoutModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);align-items:center;justify-content:center;">
+  <div class="card" style="max-width:640px;width:96%;max-height:90vh;overflow:auto">
+    <h3>Checkout — Shipping & Payment</h3>
+    <form id="checkoutForm" style="display:grid;gap:8px">
+      <div style="display:flex;gap:8px">
+        <input name="name" required placeholder="Full name" style="flex:1;padding:8px" />
+        <input name="phone" required placeholder="Phone (+91...)" style="width:180px;padding:8px" />
+      </div>
+      <input name="email" type="email" placeholder="Email" style="padding:8px" />
+      <input name="address" placeholder="Address" required style="padding:8px" />
+      <div style="display:flex;gap:8px">
+        <input name="city" placeholder="City" required style="flex:1;padding:8px" />
+        <input name="state" placeholder="State" required style="width:160px;padding:8px" />
+      </div>
+      <input name="pincode" placeholder="PIN code" required pattern="[0-9]{6}" style="padding:8px" />
+      <input name="gst" placeholder="GSTIN (optional)" style="padding:8px" />
+      <div style="display:flex;gap:8px;align-items:center">
+        <label style="min-width:120px">Payment:</label>
+        <select id="checkoutPayment" name="payment" style="flex:1;padding:8px">
+          <option value="razorpay">Razorpay</option>
+          <option value="cod">COD</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button type="submit" class="btn">Pay / Place Order</button>
+        <button type="button" id="cancelCheckout" style="background:#ccc;padding:8px;border-radius:8px;border:0;cursor:pointer">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<footer>© 2025 DropSwift India — Demo</footer>
+
+<!-- Razorpay checkout script (will use injected key below when server injects it) -->
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+<script>
+/* ---------- Helpers / App logic ---------- */
+const INR = n => '₹' + Number(n).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+const $ = sel => document.querySelector(sel);
+let products = [];
+let cart = JSON.parse(localStorage.getItem('ds_cart')||'[]');
+const BACKEND = ''; // same origin
+
+/* The server injects the Razorpay Key ID using the template replacement
+   placeholder below. DO NOT change @@RAZORPAY_KEY_ID@@ in the file.
+   Server will replace it with the environment variable RAZORPAY_KEY_ID.
+*/
+const RAZORPAY_KEY_ID = "@@RAZORPAY_KEY_ID@@"; // injected by server
+
+async function loadProducts(){
+  try{
+    const res = await fetch(BACKEND + '/api/products');
+    products = await res.json();
+    renderProducts();
+  } catch(err){
+    console.warn('Failed to load products from backend, falling back to sample');
+    products = [
+      {id:'p001',title:'Wireless Earbuds',price:1499,collection:'Electronics',description:'Bluetooth earbuds',images:[]},
+      {id:'p002',title:'Yoga Mat',price:799,collection:'Fitness',description:'Non-slip mat',images:[]}
+    ];
+    renderProducts();
+  }
+}
+
+function renderProducts(){
+  const el = $('#productList');
+  el.innerHTML = products.map(p => `
+    <div class="product" style="Margin:8px 0;padding:8px;border-bottom:1px dashed #eee">
+      <img src="${(p.images && p.images[0]) ? p.images[0] : 'https://via.placeholder.com/120'}" class="prod" />
+      <div style="flex:1">
+        <div style="font-weight:700">${p.title}</div>
+        <div class="small">${p.collection}</div>
+        <div class="price">${INR(p.price)}</div>
+        <div style="margin-top:8px"><button class="btn" onclick="addToCart('${p.id}')">Add to cart</button></div>
+      </div>
+    </div>`).join('');
+}
+
+function saveCart(){ localStorage.setItem('ds_cart', JSON.stringify(cart)); }
+
+function addToCart(id){
+  const p = products.find(x => x.id == id);
+  if(!p) return alert('Product not found');
+  const exists = cart.find(c => c.id == id);
+  if(exists){ exists.qty++; } else { cart.push({...p, qty:1}); }
+  saveCart(); renderCart();
+}
+
+function renderCart(){
+  $('#cartCount').textContent = `Cart: ${cart.reduce((s,i)=>s+i.qty,0)}`;
+  $('#cartItems').innerHTML = cart.length ? cart.map(i=>`
+    <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+      <div>${i.title} × ${i.qty}</div><div>${INR(i.price*i.qty)}</div>
+    </div>`).join('') : '<div class="small">Cart is empty</div>';
+  updateSubtotal();
+}
+
+function updateSubtotal(){
+  const sub = cart.reduce((s,i)=>s + (i.price * i.qty), 0);
+  const shippingFee = Number(document.querySelector('#shippingSelect').selectedOptions[0].dataset.fee || 0);
+  $('#subTotal').textContent = INR(sub + shippingFee);
+}
+
+/* CSV import */
+$('#csvFile')?.addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if(!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const lines = r.result.split(/\r?\n/).filter(Boolean);
+    const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+    const newP = [];
+    for(let i=1;i<lines.length;i++){
+      const cols = lines[i].split(',');
+      const obj = {};
+      headers.forEach((h,idx) => obj[h] = cols[idx] ? cols[idx].trim() : '');
+      const id = 'imp-' + Date.now() + '-' + i;
+      newP.push({ id, title: obj.title || 'Imported '+i, collection: obj.collection || 'Imported', price: Number(obj.price)||0, description: obj.description||'', images: obj.image ? [obj.image] : [] });
+    }
+    products = products.concat(newP);
+    renderProducts();
+    alert(`Imported ${newP.length} products`);
+  };
+  r.readAsText(f);
+});
+
+/* Checkout flow */
+$('#checkoutBtn').addEventListener('click', () => {
+  if(cart.length === 0) return alert('Cart is empty');
+  $('#checkoutModal').style.display = 'flex';
+  $('#checkoutPayment').value = $('#paymentSelect').value;
+});
+
+$('#cancelCheckout').addEventListener('click', () => $('#checkoutModal').style.display = 'none');
+
+$('#checkoutForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const customer = {
+    name: fd.get('name'),
+    phone: fd.get('phone'),
+    email: fd.get('email'),
+    address: fd.get('address'),
+    city: fd.get('city'),
+    state: fd.get('state'),
+    pincode: fd.get('pincode'),
+    gst: fd.get('gst')
+  };
+  const shippingOption = document.querySelector('#shippingSelect').value;
+  const shippingFee = Number(document.querySelector('#shippingSelect').selectedOptions[0].dataset.fee || 0);
+  const paymentMethod = fd.get('payment') || $('#paymentSelect').value;
+
+  const items = cart.map(i => ({ id: i.id, title: i.title, qty: i.qty, unit_price: i.price }));
+
+  let subtotal = cart.reduce((s,i)=>s + i.price * i.qty, 0);
+  const total = subtotal + shippingFee;
+
+  if (paymentMethod === 'cod' || $('#paymentSelect').value === 'cod') {
+    try {
+      const payload = { amount: total, items, customer, shipping: { method: shippingOption, fee: shippingFee } };
+      const res = await fetch('/api/create-order', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      alert(`Order placed as Cash on Delivery.\nOrder ID: ${data.local_order_id}\nTotal: ${INR(total)}`);
+      cart = []; saveCart(); renderCart(); $('#checkoutModal').style.display = 'none';
+    } catch(err) {
+      console.error(err); alert('Failed to create order: ' + err.message);
+    }
+    return;
+  }
+
+  try {
+    const createRes = await fetch('/api/create-order', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ amount: total, items, customer, shipping: { method: shippingOption, fee: shippingFee } })
+    });
+    const createJson = await createRes.json();
+    if (!createJson.order_id) throw new Error(createJson.error || 'No order_id from server');
+
+    const options = {
+      key: RAZORPAY_KEY_ID,
+      amount: createJson.amount,
+      currency: createJson.currency || 'INR',
+      name: 'DropSwift India',
+      description: 'Order Payment',
+      order_id: createJson.order_id,
+      prefill: { name: customer.name, email: customer.email, contact: customer.phone },
+      theme: { color: '#007b5e' },
+      handler: async function (response) {
+        try {
+          const verifyRes = await fetch('/api/verify-payment', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature
+            })
+          });
+          const verifyJson = await verifyRes.json();
+          if (verifyJson.status === 'success') {
+            alert('Payment successful — Order placed!\nPayment ID: ' + response.razorpay_payment_id);
+            cart = []; saveCart(); renderCart(); $('#checkoutModal').style.display = 'none';
+          } else {
+            alert('Payment verification failed: ' + (verifyJson.message || JSON.stringify(verifyJson)));
+          }
+        } catch (err) {
+          console.error(err);
+          alert('Verification failed: ' + err.message);
+        }
+      },
+      modal: { ondismiss: function(){ console.log('checkout closed'); } }
+    };
+    const rzp = new Razorpay(options);
+    rzp.open();
+  } catch (err) {
+    console.error(err);
+    alert('Payment error: ' + (err.message || err));
+  }
+});
+
+document.getElementById('clearBtn').addEventListener('click', ()=>{ if(confirm('Clear cart?')){ cart=[]; saveCart(); renderCart(); }});
+document.querySelector('#shippingSelect').addEventListener('change', ()=> updateSubtotal());
+document.querySelector('#paymentSelect').addEventListener('change', ()=> {
+  $('#checkoutPayment').value = $('#paymentSelect').value;
+});
+
+loadProducts();
+renderCart();
+</script>
+</body>
+</html>
